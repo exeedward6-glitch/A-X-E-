@@ -1,10 +1,12 @@
 package com.axe.keyboard
 
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -27,9 +29,6 @@ class AxeService : InputMethodService() {
     private var shift = false
     private var numMode = false
     private val buf = StringBuilder()
-
-    private var sendMode = 0
-    private val modeNames = listOf("ENTER", "SEND", "GO", "DONE")
     private val uiHandler = Handler(Looper.getMainLooper())
 
     private lateinit var keyArea: LinearLayout
@@ -41,14 +40,10 @@ class AxeService : InputMethodService() {
     private fun sendMessage() {
         buf.setLength(0)
         uiHandler.postDelayed({
-            val ic = currentInputConnection ?: return@postDelayed
-            when (sendMode) {
-                0 -> sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
-                1 -> ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
-                2 -> ic.performEditorAction(EditorInfo.IME_ACTION_GO)
-                else -> ic.performEditorAction(EditorInfo.IME_ACTION_DONE)
-            }
-        }, 30)
+            val a = AxeAccess.instance
+            if (a != null && a.tapSend()) return@postDelayed
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        }, 60)
     }
 
     private fun isCompleteWord(w: String): Boolean {
@@ -191,12 +186,26 @@ class AxeService : InputMethodService() {
         val menuBtn = key("⚙ MENU", 1f) {
             menu.visibility = if (menu.visibility == View.GONE) View.VISIBLE else View.GONE
         }
-        lateinit var modeBtn: Button
-        modeBtn = key("SEND: ${modeNames[sendMode]}", 1.6f) {
-            sendMode = (sendMode + 1) % 4
-            modeBtn.text = "SEND: ${modeNames[sendMode]}"
+
+        lateinit var learnBtn: Button
+        learnBtn = key("LEARN", 1.6f) {
+            if (AxeAccess.instance == null) {
+                startActivity(
+                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } else {
+                AxeAccess.learning = true
+                learnBtn.text = "SEND icon dabao"
+                uiHandler.postDelayed(object : Runnable {
+                    override fun run() {
+                        if (AxeAccess.learning) uiHandler.postDelayed(this, 500)
+                        else learnBtn.text = "LEARN ✓"
+                    }
+                }, 500)
+            }
         }
-        val top = row(modeBtn, menuBtn)
+        val top = row(learnBtn, menuBtn)
 
         keyArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
