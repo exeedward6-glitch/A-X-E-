@@ -32,11 +32,19 @@ class AxeService : InputMethodService() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     // ---------- send / type ----------
+        private var sendMode = 0
+    private val modeNames = listOf("SEND", "GO", "DONE", "ENTER")
+
     private fun sendMessage() {
         val ic = currentInputConnection ?: return
-        if (!sendDefaultEditorAction(true)) {
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-            ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+        when (sendMode) {
+            0 -> ic.performEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND)
+            1 -> ic.performEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO)
+            2 -> ic.performEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
+            else -> {
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+            }
         }
         buf.setLength(0)
     }
