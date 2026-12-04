@@ -3,7 +3,8 @@
     <application
         android:allowBackup="true"
         android:label="AXE">
-                <activity
+
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:label="AXE">
@@ -12,6 +13,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
         <service
             android:name=".AxeService"
             android:exported="true"
@@ -24,5 +26,19 @@
                 android:name="android.view.im"
                 android:resource="@xml/method" />
         </service>
+
+        <service
+            android:name=".AxeAccess"
+            android:exported="true"
+            android:label="AXE Auto Send"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_config" />
+        </service>
+
     </application>
 </manifest>
