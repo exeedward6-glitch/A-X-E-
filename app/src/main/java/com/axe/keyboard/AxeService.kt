@@ -3,9 +3,11 @@ package com.axe.keyboard
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
-import android.view.Gravity
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -26,33 +28,32 @@ class AxeService : InputMethodService() {
     private var numMode = false
     private val buf = StringBuilder()
 
+    private var sendMode = 0
+    private val modeNames = listOf("ENTER", "SEND", "GO", "DONE")
+    private val uiHandler = Handler(Looper.getMainLooper())
+
     private lateinit var keyArea: LinearLayout
     private lateinit var menu: LinearLayout
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     // ---------- send / type ----------
-        private var sendMode = 0
-    private val modeNames = listOf("SEND", "GO", "DONE", "ENTER")
-
     private fun sendMessage() {
-        val ic = currentInputConnection ?: return
-        when (sendMode) {
-            0 -> ic.performEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_SEND)
-            1 -> ic.performEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_GO)
-            2 -> ic.performEditorAction(android.view.inputmethod.EditorInfo.IME_ACTION_DONE)
-            else -> {
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
-                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
-            }
-        }
         buf.setLength(0)
+        uiHandler.postDelayed({
+            val ic = currentInputConnection ?: return@postDelayed
+            when (sendMode) {
+                0 -> sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+                1 -> ic.performEditorAction(EditorInfo.IME_ACTION_SEND)
+                2 -> ic.performEditorAction(EditorInfo.IME_ACTION_GO)
+                else -> ic.performEditorAction(EditorInfo.IME_ACTION_DONE)
+            }
+        }, 30)
     }
 
     private fun isCompleteWord(w: String): Boolean {
         val i = words.binarySearch(w)
         if (i < 0) return false
-        // agar isse lamba word bhi hai (jaise the -> there) to wait karo
         return !(i + 1 < words.size && words[i + 1].startsWith(w))
     }
 
@@ -190,12 +191,12 @@ class AxeService : InputMethodService() {
         val menuBtn = key("⚙ MENU", 1f) {
             menu.visibility = if (menu.visibility == View.GONE) View.VISIBLE else View.GONE
         }
-             lateinit var modeBtn: Button
+        lateinit var modeBtn: Button
         modeBtn = key("SEND: ${modeNames[sendMode]}", 1.6f) {
             sendMode = (sendMode + 1) % 4
             modeBtn.text = "SEND: ${modeNames[sendMode]}"
         }
-        val top = row(modeBtn, menuBtn)        
+        val top = row(modeBtn, menuBtn)
 
         keyArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
@@ -206,7 +207,7 @@ class AxeService : InputMethodService() {
         return root
     }
 
-    override fun onStartInputView(info: android.view.inputmethod.EditorInfo?, restarting: Boolean) {
+    override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         buf.setLength(0)
     }
