@@ -190,7 +190,12 @@ class AxeService : InputMethodService() {
         val menuBtn = key("⚙ MENU", 1f) {
             menu.visibility = if (menu.visibility == View.GONE) View.VISIBLE else View.GONE
         }
-        val top = row(menuBtn).apply { gravity = Gravity.END }
+             lateinit var modeBtn: Button
+        modeBtn = key("SEND: ${modeNames[sendMode]}", 1.6f) {
+            sendMode = (sendMode + 1) % 4
+            modeBtn.text = "SEND: ${modeNames[sendMode]}"
+        }
+        val top = row(modeBtn, menuBtn)        
 
         keyArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
