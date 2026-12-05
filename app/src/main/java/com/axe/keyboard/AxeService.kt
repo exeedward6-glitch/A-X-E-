@@ -189,9 +189,8 @@ class KbView(ctx: Context, private val svc: AxeService) : View(ctx) {
 
 class AxeService : InputMethodService() {
 
-    // Send ki speed yahan se badal sakte ho (milliseconds)
-    private val SEND_DELAY = 30L   // type hone ke kitni der baad send tap ho
-    private val SEND_GAP = 40L     // do sends ke beech kam se kam gap
+    // Do sends ke beech kam se kam gap (milliseconds)
+    private val SEND_GAP = 40L
 
     private val prefs by lazy { getSharedPreferences("axe", MODE_PRIVATE) }
 
@@ -237,20 +236,21 @@ class AxeService : InputMethodService() {
     }
 
     private fun sendMessage() {
+        val expected = buf.toString()
         buf.setLength(0)
         val pkg = currentInputEditorInfo?.packageName ?: ""
         val isYalla = pkg.contains("yalla", true) || pkg.contains("ludo", true)
         val tap = sendMode == 1 || (sendMode == 0 && isYalla)
 
         val now = SystemClock.uptimeMillis()
-        val at = maxOf(now + SEND_DELAY, nextAt)
+        val at = maxOf(now + 5L, nextAt)
         nextAt = at + SEND_GAP
-        uiHandler.postAtTime({ doSend(tap) }, at)
+        uiHandler.postAtTime({ doSend(tap, expected) }, at)
     }
 
-    private fun doSend(tap: Boolean) {
+    private fun doSend(tap: Boolean, expected: String) {
         if (tap) {
-            AxeAccess.instance?.tapSend(kbTop())
+            AxeAccess.instance?.sendWhenReady(kbTop(), expected)
         } else if (sendMode == 2) {
             sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
         } else {
