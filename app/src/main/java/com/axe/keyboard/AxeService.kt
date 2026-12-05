@@ -37,10 +37,8 @@ const val A_TWORDS = 11
 const val A_MODE = 12
 const val A_ENABLE = 13
 const val A_INFO = 14
-const val A_NDEC = 15
-const val A_NINC = 16
-const val A_ADEC = 17
-const val A_AINC = 18
+const val A_NLEN = 15
+const val A_ALEN = 16
 
 val C_BG = 0xFF0E0F1A.toInt()
 val C_KEY = 0xFF1F2236.toInt()
@@ -241,9 +239,6 @@ class KbView(ctx: Context, private val svc: AxeService) : View(ctx) {
 
 class AxeService : InputMethodService() {
 
-    // Do sends ke beech kam se kam gap (milliseconds)
-    private val SEND_GAP = 40L
-
     private val prefs by lazy { getSharedPreferences("axe", MODE_PRIVATE) }
 
     @Volatile
@@ -262,8 +257,12 @@ class AxeService : InputMethodService() {
     private val sendNames = listOf("AUTO", "TAP", "ENTER")
     private val buf = StringBuilder()
     private val uiHandler = Handler(Looper.getMainLooper())
-    private var nextAt = 0L
     private var bgBmp: Bitmap? = null
+
+    // drop chal raha ho to naye letters line me lagte hain
+    private var sending = false
+    private var sendToken = 0
+    private val pending = ArrayList<String>()
 
     private lateinit var kb: KbView
 
@@ -309,25 +308,45 @@ class AxeService : InputMethodService() {
     }
 
     private fun sendMessage() {
-        val expected = buf.toString()
+        if (sending) return
+        startSend(buf.toString())
+    }
+
+    private fun startSend(expected: String) {
         buf.setLength(0)
         val pkg = currentInputEditorInfo?.packageName ?: ""
         val isYalla = pkg.contains("yalla", true) || pkg.contains("ludo", true)
         val tap = sendMode == 1 || (sendMode == 0 && isYalla)
 
-        val now = SystemClock.uptimeMillis()
-        val at = maxOf(now + 5L, nextAt)
-        nextAt = at + SEND_GAP
-        uiHandler.postAtTime({ doSend(tap, expected) }, at)
+        if (tap) {
+            val a = AxeAccess.instance ?: return
+            sending = true
+            val my = ++sendToken
+            a.sendConfirmed(kbTop(), expected) {
+                uiHandler.post { finishSend(my) }
+            }
+            // bachao: agar kisi wajah se jawab na aaye
+            uiHandler.postDelayed({ finishSend(my) }, 2200)
+        } else {
+            uiHandler.postDelayed({
+                if (sendMode == 2) {
+                    sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+                } else if (!sendDefaultEditorAction(true)) {
+                    sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+                }
+            }, 5)
+        }
     }
 
-    private fun doSend(tap: Boolean, expected: String) {
-        if (tap) {
-            AxeAccess.instance?.sendWhenReady(kbTop(), expected)
-        } else if (sendMode == 2) {
-            sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
-        } else {
-            if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+    private fun finishSend(token: Int) {
+        if (token != sendToken || !sending) return
+        sending = false
+        flushPending()
+    }
+
+    private fun flushPending() {
+        while (!sending && pending.isNotEmpty()) {
+            processChar(pending.removeAt(0))
         }
     }
 
@@ -341,36 +360,52 @@ class AxeService : InputMethodService() {
 
     // ---------- typing ----------
     private fun onChar(c: String) {
+        if (sending) {
+            pending.add(c)
+            return
+        }
+        processChar(c)
+    }
+
+    private fun processChar(c: String) {
         val ic = currentInputConnection ?: return
         ic.commitText(c, 1)
-        if (shift && !caps) {
-            shift = false
-            buildRows()
+        if (c == " ") {
+            buf.setLength(0)
+            return
         }
         buf.append(c.lowercase())
         val s = buf.toString()
 
         if (numMode) {
             if (!s.all { it.isDigit() }) { buf.setLength(0); return }
-            if (autoNums && s.length == numLen) sendMessage()
+            if (autoNums && s.length == numLen) startSend(s)
         } else {
             if (!s.all { it.isLetter() }) { buf.setLength(0); return }
             if (autoAlpha) {
-                if (s.length == alphaLen) sendMessage()
+                if (s.length == alphaLen) startSend(s)
             } else if (autoWords && isCompleteWord(s)) {
-                sendMessage()
+                startSend(s)
             }
         }
     }
 
     fun onDelete() {
+        if (pending.isNotEmpty()) {
+            pending.removeAt(pending.size - 1)
+            return
+        }
+        if (sending) return
         currentInputConnection?.deleteSurroundingText(1, 0)
         if (buf.isNotEmpty()) buf.setLength(buf.length - 1)
     }
 
     private fun onSpace() {
-        currentInputConnection?.commitText(" ", 1)
-        buf.setLength(0)
+        if (sending) {
+            pending.add(" ")
+            return
+        }
+        processChar(" ")
     }
 
     private fun save() {
@@ -385,7 +420,14 @@ class AxeService : InputMethodService() {
 
     fun onKey(k: Key) {
         when (k.action) {
-            A_CHAR -> onChar(if (shift || caps) k.arg.uppercase() else k.arg)
+            A_CHAR -> {
+                val ch = if (shift || caps) k.arg.uppercase() else k.arg
+                if (shift && !caps) {
+                    shift = false
+                    buildRows()
+                }
+                onChar(ch)
+            }
             A_DEL -> onDelete()
             A_SPACE -> onSpace()
             A_SEND -> sendMessage()
@@ -416,10 +458,8 @@ class AxeService : InputMethodService() {
                 if (autoWords) autoAlpha = false
                 save(); buildRows()
             }
-            A_NDEC -> { numLen = (numLen - 1).coerceAtLeast(1); buf.setLength(0); save(); buildRows() }
-            A_NINC -> { numLen = (numLen + 1).coerceAtMost(9); buf.setLength(0); save(); buildRows() }
-            A_ADEC -> { alphaLen = (alphaLen - 1).coerceAtLeast(1); buf.setLength(0); save(); buildRows() }
-            A_AINC -> { alphaLen = (alphaLen + 1).coerceAtMost(9); buf.setLength(0); save(); buildRows() }
+            A_NLEN -> { numLen = k.arg.toInt(); buf.setLength(0); save(); buildRows() }
+            A_ALEN -> { alphaLen = k.arg.toInt(); buf.setLength(0); save(); buildRows() }
             A_MODE -> { sendMode = (sendMode + 1) % 3; buildRows() }
             A_ENABLE -> startActivity(
                 Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -454,14 +494,25 @@ class AxeService : InputMethodService() {
         return l
     }
 
-    private fun countRow(): List<Key> = listOf(
-        Key("−", A_NDEC, w = 0.8f, color = C_KEY2, hs = 0.8f),
-        Key("NUM $numLen", A_INFO, w = 1.6f, tcolor = C_ON, size = 14f),
-        Key("+", A_NINC, w = 0.8f, color = C_KEY2),
-        Key("−", A_ADEC, w = 0.8f, color = C_KEY2),
-        Key("ALPHA $alphaLen", A_INFO, w = 1.6f, tcolor = C_ON, size = 14f),
-        Key("+", A_AINC, w = 0.8f, color = C_KEY2)
-    )
+    // ginti ki row: jo number dabao utne letters/digits par drop hoga
+    private fun lenRow(): List<Key> {
+        val l = ArrayList<Key>()
+        val cur = if (numMode) numLen else alphaLen
+        l.add(Key(if (numMode) "NUM" else "ALPHA", A_INFO, w = 1.8f, tcolor = C_ON, size = 12f, hs = 0.8f))
+        for (i in 1..9) {
+            val sel = i == cur
+            l.add(Key(
+                i.toString(),
+                if (numMode) A_NLEN else A_ALEN,
+                i.toString(),
+                color = if (sel) C_ON else C_KEY2,
+                tcolor = if (sel) Color.BLACK else Color.WHITE,
+                size = 16f,
+                hs = 0.8f
+            ))
+        }
+        return l
+    }
 
     private fun letters(s: String): List<Key> {
         val up = shift || caps
@@ -477,7 +528,7 @@ class AxeService : InputMethodService() {
         if (!::kb.isInitialized) return
         val rows = ArrayList<List<Key>>()
         rows.add(topRow())
-        rows.add(countRow())
+        rows.add(lenRow())
 
         if (numMode) {
             rows.add(listOf(
@@ -542,6 +593,9 @@ class AxeService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         buf.setLength(0)
+        pending.clear()
+        sending = false
+        sendToken++
         buildRows()
     }
 }
