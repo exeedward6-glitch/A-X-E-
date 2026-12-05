@@ -35,21 +35,8 @@ class AxeAccess : AccessibilityService() {
     // Yalla Ludo ka send button: text box ki line me, right side (93% width)
     fun tapSend(kbTop: Int): Boolean {
         val w = resources.displayMetrics.widthPixels
-        var y = -1f
-
-        try {
-            val f = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
-            if (f != null) {
-                val r = Rect()
-                f.getBoundsInScreen(r)
-                if (r.height() > 0 && r.centerY() > 0) y = r.centerY().toFloat()
-            }
-        } catch (e: Exception) {
-        }
-
-        // agar box nahi mila to keyboard ke upar wali line
-        if (y < 0 && kbTop > 0) y = kbTop - 85f * w / 1080f
-        if (y < 0) return false
+        val y: Float = if (kbTop > 0) kbTop - 85f * w / 1080f else findInputY()
+        if (y <= 0f) return false
 
         val x = w * 0.93f
         val path = Path().apply { moveTo(x, y) }
@@ -57,5 +44,18 @@ class AxeAccess : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0, 20))
             .build()
         return dispatchGesture(g, null, null)
+    }
+
+    private fun findInputY(): Float {
+        try {
+            val f = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (f != null) {
+                val r = Rect()
+                f.getBoundsInScreen(r)
+                if (r.height() > 0 && r.centerY() > 0) return r.centerY().toFloat()
+            }
+        } catch (e: Exception) {
+        }
+        return -1f
     }
 }
