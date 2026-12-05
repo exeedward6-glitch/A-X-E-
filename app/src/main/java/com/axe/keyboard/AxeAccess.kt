@@ -10,11 +10,9 @@ import android.view.accessibility.AccessibilityNodeInfo
 class AxeAccess : AccessibilityService() {
 
     companion object {
+        @Volatile
         var instance: AxeAccess? = null
-        var learning = false
     }
-
-    private val prefs by lazy { getSharedPreferences("axe", MODE_PRIVATE) }
 
     override fun onServiceConnected() {
         instance = this
@@ -25,42 +23,38 @@ class AxeAccess : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    override fun onInterrupt() {}
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || !learning) return
-        if (event.eventType != AccessibilityEvent.TYPE_VIEW_CLICKED) return
-        val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName) return
-        val n = event.source ?: return
-        val r = Rect()
-        n.getBoundsInScreen(r)
-        prefs.edit()
-            .putInt("x:$pkg", r.centerX())
-            .putInt("y:$pkg", r.centerY())
-            .putString("id:$pkg", n.viewIdResourceName ?: "")
-            .apply()
-        learning = false
+    override fun onDestroy() {
+        instance = null
+        super.onDestroy()
     }
 
-    fun tapSend(): Boolean {
-        val root = rootInActiveWindow ?: return false
-        val pkg = root.packageName?.toString() ?: return false
-        val x = prefs.getInt("x:$pkg", -1)
-        val y = prefs.getInt("y:$pkg", -1)
-        if (x < 0 || y < 0) return false
+    override fun onInterrupt() {}
 
-        val id = prefs.getString("id:$pkg", "") ?: ""
-        if (id.isNotEmpty()) {
-            val node = root.findAccessibilityNodeInfosByViewId(id)?.firstOrNull { it.isVisibleToUser }
-            var n: AccessibilityNodeInfo? = node
-            while (n != null && !n.isClickable) n = n.parent
-            if (n != null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+
+    // Yalla Ludo ka send button: text box ki line me, right side (93% width)
+    fun tapSend(kbTop: Int): Boolean {
+        val w = resources.displayMetrics.widthPixels
+        var y = -1f
+
+        try {
+            val f = rootInActiveWindow?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+            if (f != null) {
+                val r = Rect()
+                f.getBoundsInScreen(r)
+                if (r.height() > 0 && r.centerY() > 0) y = r.centerY().toFloat()
+            }
+        } catch (e: Exception) {
         }
 
-        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        // agar box nahi mila to keyboard ke upar wali line
+        if (y < 0 && kbTop > 0) y = kbTop - 85f * w / 1080f
+        if (y < 0) return false
+
+        val x = w * 0.93f
+        val path = Path().apply { moveTo(x, y) }
         val g = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 40))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 20))
             .build()
         return dispatchGesture(g, null, null)
     }
