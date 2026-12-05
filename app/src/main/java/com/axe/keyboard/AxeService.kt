@@ -2,9 +2,12 @@ package com.axe.keyboard
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.inputmethodservice.InputMethodService
@@ -33,6 +36,11 @@ const val A_TALPHA = 10
 const val A_TWORDS = 11
 const val A_MODE = 12
 const val A_ENABLE = 13
+const val A_INFO = 14
+const val A_NDEC = 15
+const val A_NINC = 16
+const val A_ADEC = 17
+const val A_AINC = 18
 
 val C_BG = 0xFF0E0F1A.toInt()
 val C_KEY = 0xFF1F2236.toInt()
@@ -51,7 +59,8 @@ class Key(
     val w: Float = 1f,
     var color: Int = C_KEY,
     var tcolor: Int = Color.WHITE,
-    var size: Float = 20f
+    var size: Float = 20f,
+    val hs: Float = 1f
 ) {
     val r = RectF()
 }
@@ -67,6 +76,19 @@ class KbView(ctx: Context, private val svc: AxeService) : View(ctx) {
     private val rad = 9f * d
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val tp = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    // Tasveer ke upar parda. 0xB0 ko chhota karo (jaise 0x70) to tasveer zyada saaf dikhegi
+    private val shade = Paint().apply { color = 0xB00E0F1A.toInt() }
+    private val srcR = Rect()
+    private val dstR = Rect()
+
+    var bg: Bitmap? = null
+        set(v) {
+            field = v
+            updateBgRects()
+            invalidate()
+        }
+
     private val down = HashMap<Int, Key>()
     private val hnd = Handler(Looper.getMainLooper())
     private var repeating = false
@@ -97,35 +119,65 @@ class KbView(ctx: Context, private val svc: AxeService) : View(ctx) {
         if (wv <= 0f) return
         var y = pad
         for (row in rows) {
+            val rh = rowH * row[0].hs
             var total = 0f
             for (k in row) total += k.w
             val unit = (wv - 2f * pad) / total
             var x = pad
             for (k in row) {
-                k.r.set(x + gap / 2f, y + gap / 2f, x + unit * k.w - gap / 2f, y + rowH - gap / 2f)
+                k.r.set(x + gap / 2f, y + gap / 2f, x + unit * k.w - gap / 2f, y + rh - gap / 2f)
                 x += unit * k.w
             }
-            y += rowH
+            y += rh
+        }
+    }
+
+    private fun updateBgRects() {
+        val b = bg ?: return
+        val w = width
+        val h = height
+        if (w <= 0 || h <= 0) return
+        dstR.set(0, 0, w, h)
+        val bw = b.width
+        val bh = b.height
+        val vr = w.toFloat() / h
+        val br = bw.toFloat() / bh
+        if (br > vr) {
+            val nw = (bh * vr).toInt()
+            val x = (bw - nw) / 2
+            srcR.set(x, 0, x + nw, bh)
+        } else {
+            val nh = (bw / vr).toInt()
+            val y = (bh - nh) / 2
+            srcR.set(0, y, bw, y + nh)
         }
     }
 
     override fun onMeasure(wSpec: Int, hSpec: Int) {
         val w = View.MeasureSpec.getSize(wSpec)
-        val h = (rows.size * rowH + pad * 2f).toInt()
-        setMeasuredDimension(w, h)
+        var h = pad * 2f
+        for (row in rows) h += rowH * row[0].hs
+        setMeasuredDimension(w, h.toInt())
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
         layoutKeys()
+        updateBgRects()
     }
 
     override fun onDraw(canvas: Canvas) {
         canvas.drawColor(C_BG)
+        val b = bg
+        if (b != null) {
+            canvas.drawBitmap(b, srcR, dstR, null)
+            canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), shade)
+        }
         for (row in rows) {
             for (k in row) {
                 if (k.action == A_NONE) continue
                 paint.color = if (down.containsValue(k)) C_PRESS else k.color
+                paint.alpha = 215
                 canvas.drawRoundRect(k.r, rad, rad, paint)
                 tp.color = k.tcolor
                 tp.textSize = k.size * d
@@ -200,6 +252,8 @@ class AxeService : InputMethodService() {
     private var autoNums = false
     private var autoAlpha = false
     private var autoWords = false
+    private var numLen = 5      // number mode me kitne digit par drop
+    private var alphaLen = 1    // alphabet mode me kitne letters par drop
     private var shift = false
     private var caps = false
     private var lastShiftAt = 0L
@@ -209,6 +263,7 @@ class AxeService : InputMethodService() {
     private val buf = StringBuilder()
     private val uiHandler = Handler(Looper.getMainLooper())
     private var nextAt = 0L
+    private var bgBmp: Bitmap? = null
 
     private lateinit var kb: KbView
 
@@ -226,6 +281,24 @@ class AxeService : InputMethodService() {
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
+
+    // apni tasveer (res/drawable/myicon.png) ko keyboard ke peeche lagane ke liye
+    private fun loadBg(): Bitmap? {
+        return try {
+            val o = BitmapFactory.Options()
+            o.inJustDecodeBounds = true
+            o.inScaled = false
+            BitmapFactory.decodeResource(resources, R.drawable.myicon, o)
+            var s = 1
+            while (o.outWidth / s > 1200 || o.outHeight / s > 1200) s *= 2
+            val o2 = BitmapFactory.Options()
+            o2.inSampleSize = s
+            o2.inScaled = false
+            BitmapFactory.decodeResource(resources, R.drawable.myicon, o2)
+        } catch (e: Throwable) {
+            null
+        }
+    }
 
     // ---------- send ----------
     private fun kbTop(): Int {
@@ -279,11 +352,14 @@ class AxeService : InputMethodService() {
 
         if (numMode) {
             if (!s.all { it.isDigit() }) { buf.setLength(0); return }
-            if (autoNums && s.length == 5) sendMessage()
+            if (autoNums && s.length == numLen) sendMessage()
         } else {
             if (!s.all { it.isLetter() }) { buf.setLength(0); return }
-            if (autoAlpha) sendMessage()
-            else if (autoWords && isCompleteWord(s)) sendMessage()
+            if (autoAlpha) {
+                if (s.length == alphaLen) sendMessage()
+            } else if (autoWords && isCompleteWord(s)) {
+                sendMessage()
+            }
         }
     }
 
@@ -302,6 +378,8 @@ class AxeService : InputMethodService() {
             .putBoolean("n", autoNums)
             .putBoolean("a", autoAlpha)
             .putBoolean("w", autoWords)
+            .putInt("nl", numLen)
+            .putInt("al", alphaLen)
             .apply()
     }
 
@@ -338,6 +416,10 @@ class AxeService : InputMethodService() {
                 if (autoWords) autoAlpha = false
                 save(); buildRows()
             }
+            A_NDEC -> { numLen = (numLen - 1).coerceAtLeast(1); buf.setLength(0); save(); buildRows() }
+            A_NINC -> { numLen = (numLen + 1).coerceAtMost(9); buf.setLength(0); save(); buildRows() }
+            A_ADEC -> { alphaLen = (alphaLen - 1).coerceAtLeast(1); buf.setLength(0); save(); buildRows() }
+            A_AINC -> { alphaLen = (alphaLen + 1).coerceAtMost(9); buf.setLength(0); save(); buildRows() }
             A_MODE -> { sendMode = (sendMode + 1) % 3; buildRows() }
             A_ENABLE -> startActivity(
                 Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -355,7 +437,8 @@ class AxeService : InputMethodService() {
         name + (if (on) " ON" else " OFF"), a,
         color = if (on) C_ON else C_OFF,
         tcolor = if (on) Color.BLACK else C_GREY,
-        size = 13f
+        size = 13f,
+        hs = 0.8f
     )
 
     private fun topRow(): List<Key> {
@@ -364,12 +447,21 @@ class AxeService : InputMethodService() {
         l.add(pill("ALPHA", autoAlpha, A_TALPHA))
         l.add(pill("WORDS", autoWords, A_TWORDS))
         if (AxeAccess.instance == null) {
-            l.add(Key("⚠ ENABLE", A_ENABLE, w = 1.3f, color = C_RED, size = 13f))
+            l.add(Key("⚠ ENABLE", A_ENABLE, w = 1.3f, color = C_RED, size = 13f, hs = 0.8f))
         } else {
-            l.add(Key("SEND:" + sendNames[sendMode], A_MODE, w = 1.3f, color = C_KEY2, size = 13f))
+            l.add(Key("SEND:" + sendNames[sendMode], A_MODE, w = 1.3f, color = C_KEY2, size = 13f, hs = 0.8f))
         }
         return l
     }
+
+    private fun countRow(): List<Key> = listOf(
+        Key("−", A_NDEC, w = 0.8f, color = C_KEY2, hs = 0.8f),
+        Key("NUM $numLen", A_INFO, w = 1.6f, tcolor = C_ON, size = 14f),
+        Key("+", A_NINC, w = 0.8f, color = C_KEY2),
+        Key("−", A_ADEC, w = 0.8f, color = C_KEY2),
+        Key("ALPHA $alphaLen", A_INFO, w = 1.6f, tcolor = C_ON, size = 14f),
+        Key("+", A_AINC, w = 0.8f, color = C_KEY2)
+    )
 
     private fun letters(s: String): List<Key> {
         val up = shift || caps
@@ -385,6 +477,7 @@ class AxeService : InputMethodService() {
         if (!::kb.isInitialized) return
         val rows = ArrayList<List<Key>>()
         rows.add(topRow())
+        rows.add(countRow())
 
         if (numMode) {
             rows.add(listOf(
@@ -437,7 +530,11 @@ class AxeService : InputMethodService() {
         autoNums = prefs.getBoolean("n", false)
         autoAlpha = prefs.getBoolean("a", false)
         autoWords = prefs.getBoolean("w", false)
+        numLen = prefs.getInt("nl", 5).coerceIn(1, 9)
+        alphaLen = prefs.getInt("al", 1).coerceIn(1, 9)
         kb = KbView(this, this)
+        if (bgBmp == null) bgBmp = loadBg()
+        kb.bg = bgBmp
         buildRows()
         return kb
     }
