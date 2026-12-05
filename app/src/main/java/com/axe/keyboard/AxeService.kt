@@ -1,32 +1,200 @@
 package com.axe.keyboard
 
+import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.widget.Button
-import android.widget.LinearLayout
+
+const val A_NONE = 0
+const val A_CHAR = 1
+const val A_SHIFT = 2
+const val A_DEL = 3
+const val A_SPACE = 4
+const val A_SEND = 5
+const val A_NUM = 6
+const val A_ABC = 7
+const val A_GLOBE = 8
+const val A_TNUM = 9
+const val A_TALPHA = 10
+const val A_TWORDS = 11
+const val A_MODE = 12
+const val A_ENABLE = 13
+
+val C_BG = 0xFF0E0F1A.toInt()
+val C_KEY = 0xFF1F2236.toInt()
+val C_KEY2 = 0xFF313658.toInt()
+val C_PRESS = 0xFF5A5F8A.toInt()
+val C_ACCENT = 0xFF7C4DFF.toInt()
+val C_ON = 0xFF00E676.toInt()
+val C_OFF = 0xFF2A2D45.toInt()
+val C_GREY = 0xFFB0B3C7.toInt()
+val C_RED = 0xFFE53935.toInt()
+
+class Key(
+    var label: String,
+    val action: Int,
+    val arg: String = "",
+    val w: Float = 1f,
+    var color: Int = C_KEY,
+    var tcolor: Int = Color.WHITE,
+    var size: Float = 20f
+) {
+    val r = RectF()
+}
+
+// Poora keyboard ek hi view me draw hota hai (isliye smooth)
+class KbView(ctx: Context, private val svc: AxeService) : View(ctx) {
+
+    private var rows: List<List<Key>> = emptyList()
+    private val d = ctx.resources.displayMetrics.density
+    private val rowH = 50f * d
+    private val pad = 4f * d
+    private val gap = 4f * d
+    private val rad = 9f * d
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val tp = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val down = HashMap<Int, Key>()
+    private val hnd = Handler(Looper.getMainLooper())
+    private var repeating = false
+
+    private val repeater = object : Runnable {
+        override fun run() {
+            if (!repeating) return
+            svc.onDelete()
+            hnd.postDelayed(this, 45)
+        }
+    }
+
+    init {
+        tp.textAlign = Paint.Align.CENTER
+        tp.typeface = Typeface.DEFAULT_BOLD
+    }
+
+    fun setRows(r: List<List<Key>>) {
+        val changed = r.size != rows.size
+        rows = r
+        layoutKeys()
+        if (changed) requestLayout()
+        invalidate()
+    }
+
+    private fun layoutKeys() {
+        val wv = width.toFloat()
+        if (wv <= 0f) return
+        var y = pad
+        for (row in rows) {
+            var total = 0f
+            for (k in row) total += k.w
+            val unit = (wv - 2f * pad) / total
+            var x = pad
+            for (k in row) {
+                k.r.set(x + gap / 2f, y + gap / 2f, x + unit * k.w - gap / 2f, y + rowH - gap / 2f)
+                x += unit * k.w
+            }
+            y += rowH
+        }
+    }
+
+    override fun onMeasure(wSpec: Int, hSpec: Int) {
+        val w = View.MeasureSpec.getSize(wSpec)
+        val h = (rows.size * rowH + pad * 2f).toInt()
+        setMeasuredDimension(w, h)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        super.onSizeChanged(w, h, ow, oh)
+        layoutKeys()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        canvas.drawColor(C_BG)
+        for (row in rows) {
+            for (k in row) {
+                if (k.action == A_NONE) continue
+                paint.color = if (down.containsValue(k)) C_PRESS else k.color
+                canvas.drawRoundRect(k.r, rad, rad, paint)
+                tp.color = k.tcolor
+                tp.textSize = k.size * d
+                val ty = k.r.centerY() - (tp.descent() + tp.ascent()) / 2f
+                canvas.drawText(k.label, k.r.centerX(), ty, tp)
+            }
+        }
+    }
+
+    private fun hit(x: Float, y: Float): Key? {
+        val e = gap / 2f
+        for (row in rows) {
+            for (k in row) {
+                if (k.action == A_NONE) continue
+                if (x >= k.r.left - e && x <= k.r.right + e && y >= k.r.top - e && y <= k.r.bottom + e) return k
+            }
+        }
+        return null
+    }
+
+    private fun stopRepeat() {
+        repeating = false
+        hnd.removeCallbacks(repeater)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                val i = e.actionIndex
+                val k = hit(e.getX(i), e.getY(i))
+                if (k != null) {
+                    down[e.getPointerId(i)] = k
+                    performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                    svc.onKey(k)
+                    if (k.action == A_DEL) {
+                        repeating = true
+                        hnd.postDelayed(repeater, 350)
+                    }
+                    invalidate()
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val k = down.remove(e.getPointerId(e.actionIndex))
+                if (k != null && k.action == A_DEL) stopRepeat()
+                invalidate()
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                down.clear()
+                stopRepeat()
+                invalidate()
+            }
+        }
+        return true
+    }
+
+    override fun onDetachedFromWindow() {
+        stopRepeat()
+        super.onDetachedFromWindow()
+    }
+}
 
 class AxeService : InputMethodService() {
 
-    private val BG = 0xFF0E0F1A.toInt()
-    private val KEY = 0xFF1F2236.toInt()
-    private val KEY2 = 0xFF313658.toInt()
-    private val ACCENT = 0xFF7C4DFF.toInt()
-    private val ON_C = 0xFF00E676.toInt()
-    private val OFF_C = 0xFF2A2D45.toInt()
-    private val GREY = 0xFFB0B3C7.toInt()
+    // Send ki speed yahan se badal sakte ho (milliseconds)
+    private val SEND_DELAY = 30L   // type hone ke kitni der baad send tap ho
+    private val SEND_GAP = 40L     // do sends ke beech kam se kam gap
 
     private val prefs by lazy { getSharedPreferences("axe", MODE_PRIVATE) }
+
     @Volatile
     private var words: List<String> = emptyList()
 
@@ -34,17 +202,16 @@ class AxeService : InputMethodService() {
     private var autoAlpha = false
     private var autoWords = false
     private var shift = false
+    private var caps = false
+    private var lastShiftAt = 0L
     private var numMode = false
     private var sendMode = 0 // 0 AUTO, 1 TAP, 2 ENTER
     private val sendNames = listOf("AUTO", "TAP", "ENTER")
     private val buf = StringBuilder()
     private val uiHandler = Handler(Looper.getMainLooper())
+    private var nextAt = 0L
 
-    private lateinit var rootView: LinearLayout
-    private lateinit var topRow: LinearLayout
-    private lateinit var keyArea: LinearLayout
-
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+    private lateinit var kb: KbView
 
     override fun onCreate() {
         super.onCreate()
@@ -59,10 +226,13 @@ class AxeService : InputMethodService() {
         }.start()
     }
 
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
     // ---------- send ----------
     private fun kbTop(): Int {
+        if (!::kb.isInitialized) return 0
         val a = IntArray(2)
-        rootView.getLocationOnScreen(a)
+        kb.getLocationOnScreen(a)
         return a[1]
     }
 
@@ -70,23 +240,29 @@ class AxeService : InputMethodService() {
         buf.setLength(0)
         val pkg = currentInputEditorInfo?.packageName ?: ""
         val isYalla = pkg.contains("yalla", true) || pkg.contains("ludo", true)
-        val useTap = sendMode == 1 || (sendMode == 0 && isYalla)
+        val tap = sendMode == 1 || (sendMode == 0 && isYalla)
 
-        uiHandler.postDelayed({
-            if (useTap) {
-                AxeAccess.instance?.tapSend(kbTop())
-            } else if (sendMode == 2) {
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
-            } else {
-                if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
-            }
-        }, 20)
+        val now = SystemClock.uptimeMillis()
+        val at = maxOf(now + SEND_DELAY, nextAt)
+        nextAt = at + SEND_GAP
+        uiHandler.postAtTime({ doSend(tap) }, at)
+    }
+
+    private fun doSend(tap: Boolean) {
+        if (tap) {
+            AxeAccess.instance?.tapSend(kbTop())
+        } else if (sendMode == 2) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        } else {
+            if (!sendDefaultEditorAction(true)) sendDownUpKeyEvents(KeyEvent.KEYCODE_ENTER)
+        }
     }
 
     private fun isCompleteWord(w: String): Boolean {
         val list = words
         val i = list.binarySearch(w)
         if (i < 0) return false
+        // agar isse lamba word bhi hai (the -> there) to wait karo
         return !(i + 1 < list.size && list[i + 1].startsWith(w))
     }
 
@@ -94,7 +270,10 @@ class AxeService : InputMethodService() {
     private fun onChar(c: String) {
         val ic = currentInputConnection ?: return
         ic.commitText(c, 1)
-        if (shift) { shift = false; render() }
+        if (shift && !caps) {
+            shift = false
+            buildRows()
+        }
         buf.append(c.lowercase())
         val s = buf.toString()
 
@@ -108,7 +287,7 @@ class AxeService : InputMethodService() {
         }
     }
 
-    private fun onDelete() {
+    fun onDelete() {
         currentInputConnection?.deleteSurroundingText(1, 0)
         if (buf.isNotEmpty()) buf.setLength(buf.length - 1)
     }
@@ -126,126 +305,44 @@ class AxeService : InputMethodService() {
             .apply()
     }
 
-    // ---------- UI ----------
-    private fun bg(color: Int, r: Int = 10) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = dp(r).toFloat()
-    }
-
-    private fun key(
-        label: String,
-        weight: Float = 1f,
-        color: Int = KEY,
-        textColor: Int = Color.WHITE,
-        size: Float = 20f,
-        onDown: () -> Unit
-    ) = Button(this).apply {
-        text = label
-        isAllCaps = false
-        setTextColor(textColor)
-        textSize = size
-        typeface = Typeface.DEFAULT_BOLD
-        background = bg(color)
-        stateListAnimator = null
-        minWidth = 0; minHeight = 0; minimumWidth = 0; minimumHeight = 0
-        setPadding(0, 0, 0, 0)
-        layoutParams = LinearLayout.LayoutParams(0, dp(50), weight).apply {
-            setMargins(dp(2), dp(3), dp(2), dp(3))
-        }
-        setOnTouchListener { v, e ->
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { v.alpha = 0.6f; onDown() }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.alpha = 1f
+    fun onKey(k: Key) {
+        when (k.action) {
+            A_CHAR -> onChar(if (shift || caps) k.arg.uppercase() else k.arg)
+            A_DEL -> onDelete()
+            A_SPACE -> onSpace()
+            A_SEND -> sendMessage()
+            A_SHIFT -> {
+                val now = SystemClock.uptimeMillis()
+                if (caps) {
+                    caps = false
+                    shift = false
+                } else if (shift && now - lastShiftAt < 400) {
+                    caps = true
+                } else {
+                    shift = !shift
+                }
+                lastShiftAt = now
+                buildRows()
             }
-            true
-        }
-    }
-
-    private fun row(vararg v: View) = LinearLayout(this).apply {
-        orientation = LinearLayout.HORIZONTAL
-        v.forEach { addView(it) }
-    }
-
-    private fun pill(label: String, on: Boolean, onTap: () -> Unit) =
-        key(
-            "$label ${if (on) "ON" else "OFF"}", 1f,
-            if (on) ON_C else OFF_C,
-            if (on) Color.BLACK else GREY,
-            13f
-        ) { onTap() }
-
-    private fun refreshTop() {
-        topRow.removeAllViews()
-        topRow.addView(pill("NUMS", autoNums) {
-            autoNums = !autoNums; save(); refreshTop()
-        })
-        topRow.addView(pill("ALPHA", autoAlpha) {
-            autoAlpha = !autoAlpha
-            if (autoAlpha) autoWords = false
-            save(); refreshTop()
-        })
-        topRow.addView(pill("WORDS", autoWords) {
-            autoWords = !autoWords
-            if (autoWords) autoAlpha = false
-            save(); refreshTop()
-        })
-        if (AxeAccess.instance == null) {
-            topRow.addView(key("⚠ ENABLE", 1.2f, 0xFFE53935.toInt(), Color.WHITE, 12f) {
-                startActivity(
-                    Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            })
-        } else {
-            topRow.addView(key("SEND:${sendNames[sendMode]}", 1.2f, KEY2, Color.WHITE, 12f) {
-                sendMode = (sendMode + 1) % 3; refreshTop()
-            })
-        }
-    }
-
-    private fun render() {
-        keyArea.removeAllViews()
-        if (numMode) {
-            keyArea.addView(row(key("1") { onChar("1") }, key("2") { onChar("2") }, key("3") { onChar("3") }, key("⌫", 1f, KEY2) { onDelete() }))
-            keyArea.addView(row(key("4") { onChar("4") }, key("5") { onChar("5") }, key("6") { onChar("6") }, key("➤", 1f, ACCENT) { sendMessage() }))
-            keyArea.addView(row(key("7") { onChar("7") }, key("8") { onChar("8") }, key("9") { onChar("9") }, key(".") { onChar(".") }))
-            keyArea.addView(row(
-                key("abc", 1f, KEY2) { numMode = false; buf.setLength(0); render() },
-                key("0") { onChar("0") },
-                key("🌐", 1f, KEY2) { showPicker() },
-                key("space") { onSpace() }
-            ))
-        } else {
-            val r1 = row()
-            "qwertyuiop".forEach { c ->
-                val s = if (shift) c.uppercase() else c.toString()
-                r1.addView(key(s) { onChar(s) })
+            A_NUM -> { numMode = true; buf.setLength(0); buildRows() }
+            A_ABC -> { numMode = false; buf.setLength(0); buildRows() }
+            A_GLOBE -> showPicker()
+            A_TNUM -> { autoNums = !autoNums; save(); buildRows() }
+            A_TALPHA -> {
+                autoAlpha = !autoAlpha
+                if (autoAlpha) autoWords = false
+                save(); buildRows()
             }
-            keyArea.addView(r1)
-
-            val r2 = row().apply { setPadding(dp(14), 0, dp(14), 0) }
-            "asdfghjkl".forEach { c ->
-                val s = if (shift) c.uppercase() else c.toString()
-                r2.addView(key(s) { onChar(s) })
+            A_TWORDS -> {
+                autoWords = !autoWords
+                if (autoWords) autoAlpha = false
+                save(); buildRows()
             }
-            keyArea.addView(r2)
-
-            val r3 = row(key(if (shift) "⬆" else "⇧", 1.5f, if (shift) ACCENT else KEY2) { shift = !shift; render() })
-            "zxcvbnm".forEach { c ->
-                val s = if (shift) c.uppercase() else c.toString()
-                r3.addView(key(s) { onChar(s) })
-            }
-            r3.addView(key("⌫", 1.5f, KEY2) { onDelete() })
-            keyArea.addView(r3)
-
-            keyArea.addView(row(
-                key("123", 1.3f, KEY2, Color.WHITE, 16f) { numMode = true; buf.setLength(0); render() },
-                key("🌐", 1f, KEY2) { showPicker() },
-                key(",") { onChar(",") },
-                key("AXE", 4f, KEY, GREY, 16f) { onSpace() },
-                key(".") { onChar(".") },
-                key("➤", 1.3f, ACCENT) { sendMessage() }
-            ))
+            A_MODE -> { sendMode = (sendMode + 1) % 3; buildRows() }
+            A_ENABLE -> startActivity(
+                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
         }
     }
 
@@ -253,29 +350,101 @@ class AxeService : InputMethodService() {
         (getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager).showInputMethodPicker()
     }
 
+    // ---------- layout ----------
+    private fun pill(name: String, on: Boolean, a: Int) = Key(
+        name + (if (on) " ON" else " OFF"), a,
+        color = if (on) C_ON else C_OFF,
+        tcolor = if (on) Color.BLACK else C_GREY,
+        size = 13f
+    )
+
+    private fun topRow(): List<Key> {
+        val l = ArrayList<Key>()
+        l.add(pill("NUMS", autoNums, A_TNUM))
+        l.add(pill("ALPHA", autoAlpha, A_TALPHA))
+        l.add(pill("WORDS", autoWords, A_TWORDS))
+        if (AxeAccess.instance == null) {
+            l.add(Key("⚠ ENABLE", A_ENABLE, w = 1.3f, color = C_RED, size = 13f))
+        } else {
+            l.add(Key("SEND:" + sendNames[sendMode], A_MODE, w = 1.3f, color = C_KEY2, size = 13f))
+        }
+        return l
+    }
+
+    private fun letters(s: String): List<Key> {
+        val up = shift || caps
+        val l = ArrayList<Key>()
+        for (c in s) {
+            val t = c.toString()
+            l.add(Key(if (up) t.uppercase() else t, A_CHAR, t))
+        }
+        return l
+    }
+
+    private fun buildRows() {
+        if (!::kb.isInitialized) return
+        val rows = ArrayList<List<Key>>()
+        rows.add(topRow())
+
+        if (numMode) {
+            rows.add(listOf(
+                Key("1", A_CHAR, "1", size = 24f), Key("2", A_CHAR, "2", size = 24f),
+                Key("3", A_CHAR, "3", size = 24f), Key("⌫", A_DEL, color = C_KEY2)
+            ))
+            rows.add(listOf(
+                Key("4", A_CHAR, "4", size = 24f), Key("5", A_CHAR, "5", size = 24f),
+                Key("6", A_CHAR, "6", size = 24f), Key("➤", A_SEND, color = C_ACCENT)
+            ))
+            rows.add(listOf(
+                Key("7", A_CHAR, "7", size = 24f), Key("8", A_CHAR, "8", size = 24f),
+                Key("9", A_CHAR, "9", size = 24f), Key(".", A_CHAR, ".", size = 24f)
+            ))
+            rows.add(listOf(
+                Key("abc", A_ABC, color = C_KEY2),
+                Key("0", A_CHAR, "0", size = 24f),
+                Key("🌐", A_GLOBE, color = C_KEY2),
+                Key("AXE", A_SPACE, tcolor = C_GREY)
+            ))
+        } else {
+            rows.add(letters("qwertyuiop"))
+
+            val r2 = ArrayList<Key>()
+            r2.add(Key("", A_NONE, w = 0.5f))
+            r2.addAll(letters("asdfghjkl"))
+            r2.add(Key("", A_NONE, w = 0.5f))
+            rows.add(r2)
+
+            val r3 = ArrayList<Key>()
+            val sl = if (caps) "CAPS" else if (shift) "⬆" else "⇧"
+            r3.add(Key(sl, A_SHIFT, w = 1.5f, color = if (shift || caps) C_ACCENT else C_KEY2, size = if (caps) 13f else 20f))
+            r3.addAll(letters("zxcvbnm"))
+            r3.add(Key("⌫", A_DEL, w = 1.5f, color = C_KEY2))
+            rows.add(r3)
+
+            rows.add(listOf(
+                Key("123", A_NUM, w = 1.3f, color = C_KEY2, size = 16f),
+                Key("🌐", A_GLOBE, color = C_KEY2),
+                Key(",", A_CHAR, ","),
+                Key("AXE", A_SPACE, w = 4f, tcolor = C_GREY, size = 16f),
+                Key(".", A_CHAR, "."),
+                Key("➤", A_SEND, w = 1.3f, color = C_ACCENT)
+            ))
+        }
+        kb.setRows(rows)
+    }
+
     override fun onCreateInputView(): View {
         autoNums = prefs.getBoolean("n", false)
         autoAlpha = prefs.getBoolean("a", false)
         autoWords = prefs.getBoolean("w", false)
-
-        rootView = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(BG)
-            setPadding(dp(4), dp(6), dp(4), dp(6))
-        }
-        topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        keyArea = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-
-        rootView.addView(topRow)
-        rootView.addView(keyArea)
-        refreshTop()
-        render()
-        return rootView
+        kb = KbView(this, this)
+        buildRows()
+        return kb
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         buf.setLength(0)
-        if (::topRow.isInitialized) refreshTop()
+        buildRows()
     }
 }
