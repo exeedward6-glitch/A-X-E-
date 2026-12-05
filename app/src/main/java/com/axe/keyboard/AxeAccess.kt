@@ -45,37 +45,83 @@ class AxeAccess : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
 
-    // Text box me type kiya hua text aane ka intezar karo, phir send icon dabao
-    fun sendWhenReady(kbTop: Int, expected: String) {
-        worker?.post { waitAndTap(kbTop, expected) }
+    // Ek drop poora karo: text aane ka intezar, send tap, box khali hone ka intezar
+    fun sendConfirmed(kbTop: Int, expected: String, done: (Boolean) -> Unit) {
+        val w = worker
+        if (w == null) {
+            done(false)
+            return
+        }
+        w.post {
+            val ok = try {
+                runSend(kbTop, expected)
+            } catch (e: Exception) {
+                false
+            }
+            done(ok)
+        }
     }
 
-    private fun waitAndTap(kbTop: Int, expected: String) {
-        val start = SystemClock.uptimeMillis()
-        var lastText = ""
-        var seen = false
+    private fun same(t: String, expected: String): Boolean {
+        return t.isNotEmpty() && (expected.isEmpty() || t.trim().equals(expected.trim(), true))
+    }
 
-        while (SystemClock.uptimeMillis() - start < 500) {
+    private fun runSend(kbTop: Int, expected: String): Boolean {
+        val start = SystemClock.uptimeMillis()
+        var ready = false
+        var unreadable = false
+        var lastText = ""
+
+        // 1) text box me text nazar aaye (tabhi send icon hota hai, gallery nahi)
+        while (SystemClock.uptimeMillis() - start < 600) {
             val t = readInput()
-            if (t != null) {
-                seen = true
-                lastText = t
-                val ok = t.isNotEmpty() &&
-                    (expected.isEmpty() || t.trim().equals(expected.trim(), true))
-                if (ok) {
-                    SystemClock.sleep(25) // icon badalne ka chhota intezar
-                    tap(kbTop)
-                    return
+            if (t == null) {
+                if (SystemClock.uptimeMillis() - start > 120) {
+                    unreadable = true
+                    break
                 }
-            } else if (SystemClock.uptimeMillis() - start > 150) {
-                // text box padha nahi ja sakta, fixed delay ke baad tap
-                tap(kbTop)
-                return
+            } else {
+                lastText = t
+                if (same(t, expected)) {
+                    ready = true
+                    break
+                }
             }
-            SystemClock.sleep(8)
+            SystemClock.sleep(6)
         }
-        // timeout: text box me kuch hai tabhi tap, warna gallery khul sakti hai
-        if (seen && lastText.isNotEmpty()) tap(kbTop)
+
+        if (unreadable) {
+            // text box padha nahi ja sakta: thoda ruk kar tap
+            SystemClock.sleep(60)
+            tap(kbTop)
+            SystemClock.sleep(120)
+            return true
+        }
+
+        if (!ready) {
+            // box me kuch aur hai to wahi bhej do, khali ho to kabhi tap nahi (gallery khul jati)
+            if (lastText.isNotEmpty()) ready = true else return false
+        }
+
+        SystemClock.sleep(20) // icon badalne ka chhota intezar
+        tap(kbTop)
+
+        // 2) box khali hone tak ruko (message chala gaya)
+        val t0 = SystemClock.uptimeMillis()
+        while (SystemClock.uptimeMillis() - t0 < 700) {
+            val t = readInput()
+            if (t != null && t.isEmpty()) return true
+            if (t == null && SystemClock.uptimeMillis() - t0 > 200) return true
+            SystemClock.sleep(6)
+        }
+
+        // abhi bhi text hai: sirf ek dobara koshish
+        val t = readInput()
+        if (t != null && same(t, expected)) {
+            tap(kbTop)
+            SystemClock.sleep(150)
+        }
+        return true
     }
 
     private fun readInput(): String? {
