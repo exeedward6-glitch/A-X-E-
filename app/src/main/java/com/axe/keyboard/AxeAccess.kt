@@ -607,4 +607,87 @@ class AxeAccess : AccessibilityService() {
         l2.leftMargin = dp(4)
         bot.addView(close, l1)
         bot.addView(hide, l2)
-        r
+                root.addView(bot, lpm(8))
+    }
+
+    // ================= send position chunna =================
+
+    private fun startSetPosition() {
+        if (setView != null) return
+        val fl = FrameLayout(this)
+        fl.setBackgroundColor(0x44000000)
+
+        val hint = tv(
+            "Text box me ek letter likho, phir Yalla Ludo ke SEND icon par tap karo",
+            15f, Color.WHITE, true
+        )
+        hint.gravity = Gravity.CENTER
+        hint.background = rounded(0xE60F131B.toInt(), 16)
+        hint.setPadding(dp(16), dp(12), dp(16), dp(12))
+        val hl = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP
+        )
+        hl.setMargins(dp(16), dp(60), dp(16), 0)
+        fl.addView(hint, hl)
+
+        val cancel = tv("✕ Cancel", 15f, Color.WHITE, true)
+        cancel.gravity = Gravity.CENTER
+        cancel.background = rounded(0xE6E53935.toInt(), 14)
+        cancel.setPadding(dp(18), dp(10), dp(18), dp(10))
+        cancel.setOnClickListener { removeSetView() }
+        val cl = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END
+        )
+        cl.setMargins(0, dp(150), dp(16), 0)
+        fl.addView(cancel, cl)
+
+        fl.setOnTouchListener { _, e ->
+            if (e.actionMasked == MotionEvent.ACTION_UP) {
+                savePosition(e.rawX, e.rawY)
+            }
+            true
+        }
+
+        val lp = WindowManager.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        )
+        lp.gravity = Gravity.TOP or Gravity.START
+        setView = fl
+        try {
+            wm?.addView(fl, lp)
+        } catch (e: Exception) {
+            setView = null
+        }
+    }
+
+    private fun removeSetView() {
+        removeView(setView)
+        setView = null
+    }
+
+    private fun savePosition(rawX: Float, rawY: Float) {
+        val w = resources.displayMetrics.widthPixels
+        val kt = AxeState.kbTopFn?.invoke() ?: 0
+        removeSetView()
+        if (kt <= 0) {
+            Toast.makeText(this, "Pehle AXE keyboard kholo, phir dobara try karo", Toast.LENGTH_LONG).show()
+            return
+        }
+        AxeState.sendDx = (rawX / w).coerceIn(0f, 1f)
+        AxeState.sendUp = (kt - rawY).toInt()
+        AxeState.sendSet = true
+        AxeState.save()
+        Toast.makeText(this, "Send position set ✓", Toast.LENGTH_SHORT).show()
+        fillPanel()
+    }
+}
+
